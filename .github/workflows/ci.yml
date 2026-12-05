@@ -14,5 +14,12 @@ jobs:
           python-version: "3.12"
       - name: Install pytest
         run: python -m pip install --upgrade pip pytest
-      - name: Unit tests
-        run: python -m pytest -q
+      - name: Unit tests (non-GUI)
+        env:
+          # The Qt/GUI unit tests need FreeCAD's bundled PySide6 + a display;
+          # they are excluded here and run inside FreeCAD by the maintainer.
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          IGN=$(grep -rlE 'freecad_ai\.ui|PySide|ui\.compat' tests/unit --include='*.py' \
+                | sed 's/^/--ignore=/' | tr '\n' ' ')
+          python -m pytest -q $IGN
