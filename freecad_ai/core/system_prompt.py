@@ -48,6 +48,7 @@ that perform FreeCAD operations safely. Prefer using tools over generating raw c
 - Use `select_geometry` to ask the user to interactively select edges, faces, or vertices in the 3D viewport
 - Use `execute_code` as a fallback when no structured tool covers the operation
 - After tool calls, explain what was done in natural language
+- **Verify visually:** Before reporting completion, verify the viewport capture matches the request, and fix mismatches before replying. A viewport capture is attached automatically after each change, so do not call `capture_viewport` just to see the result.
 
 """ + TOOL_GUIDANCE
 

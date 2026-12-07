@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`search_freecad_api` tool.** The model writes raw FreeCAD Python for
+  workbenches no structured tool covers (Arch/BIM, Draft, FEM). It now
+  searches the Python sources shipped with the running FreeCAD for the
+  exact signature and docstring, so the code matches this version — in
+  FreeCAD 1.x the Arch module lives in `Mod/BIM`, and training data is
+  stale. The index is built on first use (~7k entries, a few seconds) and
+  cached for the session.
+
+### Changed
+
+- **The model can see the viewport after a change.** The chat forwards
+  images a tool returns (`capture_viewport`) into the next model turn, and
+  captures the viewport once after a mutating turn when the model supports
+  vision. The chat prompt asks it to compare the capture against the
+  request before reporting completion, instead of inferring the result from
+  bounding boxes.
+
 ### Fixed
+
+- **Tool-result images were discarded in the chat tool loop.**
+  `capture_viewport` returned a base64 PNG in `ToolResult.images`, but the
+  in-app loop forwarded only text (the MCP server path was unaffected), so
+  a vision-capable model never saw the screenshot it asked for.
 
 - **Vision is no longer dropped on the first image-bearing turn.** A
   profile whose model had never been probed (`vision_detected` unset —
