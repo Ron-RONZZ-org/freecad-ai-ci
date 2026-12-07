@@ -38,9 +38,11 @@ TOOL_GUIDANCE = """\
 - For undoing the last operation: use `undo`
 - For asking the user to pick geometry in the 3D viewport: use `select_geometry`
 - For screenshots: use `capture_viewport`
+- After changing geometry, verify the result visually with `capture_viewport` before reporting completion
 - For camera views (front, top, isometric, etc.): use `set_view`
 - For zooming to a specific object: use `zoom_object`
 - For complex operations not covered by tools: use `execute_code`
+- Before writing raw FreeCAD Python for a workbench without dedicated tools (Arch/BIM, Draft, FEM, ...), call `search_freecad_api` to get the exact signature and docstring for this FreeCAD version
 
 **Important:** Always create a PartDesign Body with `create_body` before using sketch/pad/pocket workflows.
 
