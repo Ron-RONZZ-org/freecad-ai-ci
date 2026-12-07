@@ -92,7 +92,7 @@ class RestoreBackupDialog(QDialog):
         if not self._snapshots:
             layout.addWidget(QLabel(_tr(
                 "No snapshots yet. One is taken each time the AI executes "
-                "code on a saved document.")))
+                "code — including on a document that was never saved.")))
 
         buttons = QHBoxLayout()
         folder_btn = QPushButton(_tr("Open Backups Folder"))

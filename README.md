@@ -249,6 +249,12 @@ The checkbox is tristate: partially checked = auto-detect by model name (Gemma m
 
 Type a request like *"Create a box 50mm x 30mm x 20mm"*. The AI generates Python code and displays it for review. Click **Execute** to run it, **Check** to run the sandbox validation (catches FreeCAD C++-console errors and invalid shapes without touching the live document), or **Fix with AI** to loop the code plus a prompt back to the LLM for correction. **Copy** copies to clipboard.
 
+**Replay** re-runs every Python snippet from the conversation up to the block it sits under, in transcript order. It is the recovery path for a session that died before you saved: the transcript is written after every exchange, so the code that built the model survives the crash. The whole batch is pre-checked in a headless FreeCAD first — generated code that aborts FreeCAD (an OCC abort kills the process) is caught before it can take the live session down — and the snippets then run one at a time, stopping at the first failure.
+
+### Recovering a crashed session
+
+FreeCAD AI writes a recovery snapshot of the active document before every code execution, to `<FreeCADAI dir>/backups/`. This includes a document that has **never been saved**: it is exactly the document a crash loses outright, so it is written out with `saveCopy` (the live document's `FileName` and `Label` are left alone). Restore one with the **Restore from Backup** command — it always opens a *copy*, never overwrites your document. Snapshots are bounded by `max_backups` / `max_retention_age_days` in Settings → Behavior.
+
 ### Act Mode
 
 Same workflow, but with two execution paths:

@@ -268,6 +268,8 @@ doc.recompute()
 - Boolean operations (fuse/cut/common) can crash if shapes are coplanar or share edges exactly
 - Add a tiny offset (0.01mm) to avoid coincident faces between boolean operands
 - Always check that both shapes are valid before performing booleans: `shape.isValid()`
+- **NEVER assign `.Shape` on a parametric feature** (`Part::Cut`, `Part::Fuse`, `Part::Cone`, …). Its shape is rebuilt from `Base`/`Tool` on every `recompute()`, so the assignment is silently discarded — the script can print "done" while the model is unchanged. For a result that must persist, add a boolean *feature* (`doc.addObject("Part::Cut", …)` with `Base`/`Tool`, or `Part::Fuse` with `Shapes`), or copy the result into a non-parametric `Part::Feature`.
+- A boolean can "succeed" and still remove nothing: compare `shape.Volume` before and after, and place the cutter where it actually intersects the target (a plane tangent to a curved surface only touches it along one line — extrude deeply, or cut per glyph/segment).
 
 **Sketcher:**
 - Over-constraining a sketch causes errors — check `sketch.FullyConstrained` after adding constraints
@@ -287,6 +289,8 @@ CODE_CONVENTIONS_TOOLS = """\
 - Use primitives over Revolution/Revolve for basic shapes (sphere, cylinder, cone, torus)
 - Revolution WILL CRASH FreeCAD if given a full circle profile — use semicircle + closing line
 - Boolean operations can crash on coplanar faces — add a tiny offset (0.01mm)
+- Never assign `.Shape` on a parametric feature (`Part::Cut`, `Part::Fuse`, …) — `recompute()` discards it; add a boolean feature instead
+- A cut that leaves `shape.Volume` unchanged removed nothing — check the volume, and make sure the cutter intersects the surface
 - PartDesign features must be inside a Body: use `body.newObject()` not `doc.addObject()`"""
 
 RESPONSE_FORMAT = """\
