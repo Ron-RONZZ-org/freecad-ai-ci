@@ -288,12 +288,19 @@ def render_code_block(code: str, language: str = "python") -> str:
     )
 
 
-def render_plan_buttons(code: str, allow_execute: bool = True) -> str:
+def render_plan_buttons(code: str, allow_execute: bool = True,
+                        replay_ref=None) -> str:
     """Render the Plan-mode Execute/Copy buttons for a code block.
 
     ``allow_execute=False`` withholds Execute for a truncated block: a script cut
     off mid-expression would raise a SyntaxError or leave half-built geometry, so
     the user gets Copy only (issue #50).
+
+    ``replay_ref`` is ``(message_index, block_index)`` naming the snippet this
+    row belongs to. It adds a Replay link that re-runs every snippet up to this
+    one — the recovery path for a session that died before a save. The reference
+    is resolved against the transcript at click time, so the anchor stays small
+    however large the scripts are.
     """
     encoded = base64.b64encode(code.encode()).decode()
     buttons = []
@@ -303,6 +310,16 @@ def render_plan_buttons(code: str, allow_execute: bool = True) -> str:
             f'background-color: #2e7d32; color: white; padding: 3px 12px; '
             f'border-radius: 3px; font-size: 12px; margin-right: 6px;">'
             f'{translate("ChatDockWidget", "Execute")}</a> '
+        )
+    if replay_ref is not None and allow_execute:
+        message_index, block_index = replay_ref
+        buttons.append(
+            f'<a href="replay:{message_index}:{block_index}" '
+            f'title="{translate("ChatDockWidget", "Replay every snippet up to this one")}" '
+            f'style="text-decoration: none; '
+            f'background-color: #1565c0; color: white; padding: 3px 12px; '
+            f'border-radius: 3px; font-size: 12px; margin-right: 6px;">'
+            f'{translate("ChatDockWidget", "Replay")}</a> '
         )
     buttons.append(
         f'<a href="copy:{encoded}" style="text-decoration: none; '

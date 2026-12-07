@@ -99,6 +99,16 @@ class TestPlanButtons:
         assert "execute:" not in html, "truncated code must not be executable"
         assert "copy:" in html
 
+    def test_replay_link_names_the_snippet_not_the_code(self):
+        html = render_plan_buttons("a = 1", replay_ref=(3, 1))
+        assert "replay:3:1" in html
+        # the anchor stays small however large the script is
+        assert len(html) < 4000
+
+    def test_truncated_block_has_no_replay_link(self):
+        html = render_plan_buttons("a = 1", allow_execute=False, replay_ref=(0, 0))
+        assert "replay:" not in html
+
 
 class TestTruncatedRendering:
     """Defect 2 — the partial script still renders as a styled code block."""

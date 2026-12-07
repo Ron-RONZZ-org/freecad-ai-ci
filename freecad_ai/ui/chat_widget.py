@@ -45,6 +45,8 @@ from ..core.loop_control import (
     reasoning_to_persist, resolve_turn_outcome, should_continue_loop)
 from ..core.input_history import InputHistory
 from ..core.references import reference_token, references_from_selection
+from ..core.replay import (
+    collect_snippets, describe_snippets, parse_ref, run_replay)
 from .message_view import (
     _get_theme_colors,
     get_chat_display_stylesheet,
@@ -2997,7 +2999,7 @@ class ChatDockWidget(QDockWidget):
             html_parts = []
             mode = "plan" if self.mode_combo.currentIndex() == 0 else "act"
 
-            for msg in self.conversation.messages:
+            for msg_index, msg in enumerate(self.conversation.messages):
                 for note in msg.get("notes", ()):
                     html_parts.append(_render_note(note))
                 if msg["role"] == "tool_result":
@@ -3017,8 +3019,9 @@ class ChatDockWidget(QDockWidget):
 
                 if mode == "plan" and msg["role"] == "assistant":
                     content = Conversation.extract_text(msg.get("content", ""))
-                    for code in extract_code_blocks(content):
-                        html_parts.append(render_plan_buttons(code))
+                    for block_index, code in enumerate(extract_code_blocks(content)):
+                        html_parts.append(render_plan_buttons(
+                            code, replay_ref=(msg_index, block_index)))
                     # A block cut off at max_tokens gets Copy but not Execute —
                     # running a half-written script would fail or leave partial
                     # geometry behind (issue #50).
@@ -3057,6 +3060,78 @@ class ChatDockWidget(QDockWidget):
                 clipboard.setText(code)
             except Exception:
                 pass
+        elif url_str.startswith("replay:"):
+            ref = parse_ref(url_str)
+            if ref is not None:
+                self._replay_to(*ref)
+
+    def _replay_to(self, message_index, block_index):
+        """Replay every Python snippet up to one block, in transcript order.
+
+        The transcript is the only record of a session that died before a save.
+        Running the snippets again reconstructs the document; the headless
+        pre-check runs the whole batch first, so generated code that aborts
+        FreeCAD (an OCC abort kills the process, not just the exec call) is
+        caught before it can take this session down.
+
+        Snippets run one at a time and stop at the first failure: later code was
+        written against the state the failure left behind.
+        """
+        snippets = collect_snippets(
+            self.conversation.messages, message_index, block_index)
+        if not snippets:
+            self._append_html(render_message(
+                "system",
+                translate("ChatDockWidget",
+                          "Nothing to replay here — this snippet is no longer "
+                          "in the transcript.")))
+            return
+
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setWindowTitle(translate("ChatDockWidget", "Replay generated code?"))
+        box.setText(translate(
+            "ChatDockWidget",
+            "Replay {n} Python snippet(s), up to this block, in order?"
+        ).replace("{n}", str(len(snippets))))
+        box.setInformativeText(translate(
+            "ChatDockWidget",
+            "They run against your FreeCAD session and may create or modify a "
+            "document. A headless pre-check runs first; if it crashes or fails, "
+            "nothing is executed."))
+        box.setDetailedText(describe_snippets(snippets))
+        box.setStandardButtons(
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
+        box.setDefaultButton(QtWidgets.QMessageBox.No)
+        if box.exec() != QtWidgets.QMessageBox.Yes:
+            return
+
+        outcome = run_replay(snippets)
+        if not outcome.precheck_ok:
+            self._append_html(render_execution_result(False, "", outcome.error))
+            self.conversation.add_system_message(
+                translate("ChatDockWidget",
+                          "Replay pre-check failed; nothing was executed.")
+                + "\n" + outcome.error)
+        else:
+            for result in outcome.results:
+                self._append_html(render_execution_result(
+                    result.success, result.stdout, result.stderr))
+            failed = outcome.failed_index
+            if failed is None:
+                summary = translate(
+                    "ChatDockWidget",
+                    "Replayed {n} snippet(s) successfully."
+                ).replace("{n}", str(outcome.snippets_run))
+            else:
+                summary = translate(
+                    "ChatDockWidget",
+                    "Replay failed at snippet {i} of {n}."
+                ).replace("{i}", str(failed + 1)).replace("{n}", str(len(snippets)))
+                summary += "\n" + (outcome.results[failed].stderr or "")
+            self.conversation.add_system_message(summary)
+        self.conversation.save()
+        self._update_token_count()
 
     def _show_image_dialog(self, url_str: str):
         """Show a full-size image in a dialog when a thumbnail is clicked."""
