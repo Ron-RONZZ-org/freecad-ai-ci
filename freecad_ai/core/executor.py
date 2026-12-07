@@ -611,7 +611,18 @@ def _sandbox_test(code: str, timeout: int = 15, document_path: str | None = None
                     + "\n".join(console_errors))
             return False, "Sandbox: " + "\n".join(problems)
 
-        return True, ""  # No result file but process exited OK
+        # The harness always writes the result file, then exits with os._exit.
+        # Its absence means the child never reached the end: FreeCAD died in
+        # C++ — an OCC abort is not a Python exception and unwinds nothing
+        # Python can catch. The exit code cannot be trusted either: when the
+        # harness is passed as a file, freecadcmd catches the abort itself
+        # ("Exception while processing file: ...") and still exits 0. Falling
+        # through to a pass here is how code that kills FreeCAD reached the
+        # live session with a clean pre-check.
+        return False, (
+            "Sandbox: the test process did not finish (no result was written). "
+            "This usually means the code crashed FreeCAD. FreeCAD said:\n"
+            + proc.stderr.decode(errors="replace")[-500:])
 
     except subprocess.TimeoutExpired:
         return False, "Sandbox: code timed out after {} seconds".format(timeout)
@@ -626,14 +637,97 @@ def _sandbox_test(code: str, timeout: int = 15, document_path: str | None = None
                 pass
 
 
+_SNAPSHOT_STEM_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _snapshot_stem(doc) -> str:
+    """A filename-safe stem for a document that has never been saved.
+
+    ``Label`` is what the tree shows and what the user recognises the document
+    by, but it may hold spaces or slashes; ``Name`` is already a FreeCAD
+    identifier. Either is only a display name here — the tag keeps the file
+    unique.
+    """
+    raw = getattr(doc, "Label", "") or getattr(doc, "Name", "") or "Untitled"
+    stem = _SNAPSHOT_STEM_UNSAFE_RE.sub("_", str(raw)).strip("._")
+    return stem or "Untitled"
+
+
+def write_document_copy(doc, path: str) -> bool:
+    """Write a copy of *doc* to *path* without touching the document.
+
+    ``Document.saveCopy`` is the API for this: it writes the file and leaves
+    ``FileName`` and ``Label`` alone, which is what lets a never-saved document
+    (empty ``FileName``) be snapshotted at all — and what the sandbox copy
+    needs. FreeCAD before 0.20 has no ``saveCopy``; there ``saveAs`` is used
+    and the two properties it clobbers are restored (#45).
+
+    The callers pass paths ending in ``.FCStd``; both methods append the
+    extension when it is missing, and only then.
+
+    Returns False when the document exposes neither method.
+    """
+    save_copy = getattr(doc, "saveCopy", None)
+    if callable(save_copy):
+        save_copy(path)
+        return True
+
+    save_as = getattr(doc, "saveAs", None)
+    if not callable(save_as):
+        return False
+    original = getattr(doc, "FileName", "")
+    label = getattr(doc, "Label", None)
+    save_as(path)
+    # saveAs repoints FileName at the snapshot; restore the exact original so
+    # the path can't compound across calls (the #45 accretion). It renames the
+    # document too — Label becomes the snapshot's stem, so the tree would read
+    # "part.4e8d53db.ai-backup" and the user's next ordinary save would write
+    # that name into their file.
+    doc.FileName = original
+    if label is not None:
+        doc.Label = label
+    return True
+
+
+def _sandbox_document_copy(doc) -> str | None:
+    """Write a throwaway copy of *doc* for the headless pre-check.
+
+    A document saved to disk is copied as a file (cheap, and it is exactly the
+    bytes the live session opened). A document that was never saved has no
+    file to copy — it is written out with ``write_document_copy`` so the
+    pre-check tests the *real* document instead of silently skipping it (a
+    crash in generated code had no sandbox to catch it precisely because the
+    document had never been saved).
+
+    Raises whatever the copy raises: a pre-check that cannot see the document
+    must fail loudly rather than pass by default.
+    """
+    if doc is None:
+        return None
+    filename = getattr(doc, "FileName", "") or ""
+    if filename and os.path.isfile(filename):
+        fd, path = tempfile.mkstemp(suffix=".FCStd")
+        os.close(fd)
+        shutil.copy2(filename, path)
+        return path
+    path = tempfile.mktemp(suffix=".FCStd")  # saveCopy creates the file
+    return path if write_document_copy(doc, path) else None
+
+
 def _auto_save(namespace: dict):
     """Save a recovery copy of the active document before executing code.
 
     Snapshots live in the managed ``BACKUPS_DIR`` under the extension's config
     tree (#46), not beside the user's document — the project folder stays clean
-    and disk use is bounded. Each source path maps to one stable, hash-tagged
-    file that is overwritten in place, so same-named documents in different
-    folders never collide and no snapshot accretes across executions.
+    and disk use is bounded. Each source document maps to one stable,
+    hash-tagged file that is overwritten in place, so same-named documents in
+    different folders never collide and no snapshot accretes across executions.
+
+    A never-saved document is snapshotted too. It is the one a crash loses
+    outright (there is no file on disk to reopen), and ``saveCopy`` writes it
+    without giving the live document a ``FileName``. Its snapshot is keyed by
+    the document's ``Name`` rather than a path, and recorded with an empty
+    original path.
     """
     try:
         import hashlib
@@ -641,30 +735,28 @@ def _auto_save(namespace: dict):
         from . import backups as backups_index
         from .active_document import resolve_active_document
         doc = resolve_active_document()
-        if not doc or not doc.FileName:
-            return  # Unsaved document, nothing to back up
-        original = doc.FileName
-        original_label = getattr(doc, "Label", None)
+        if not doc:
+            return
+        original = getattr(doc, "FileName", "") or ""
+        if original:
+            stem = os.path.splitext(os.path.basename(original))[0]
+            key = original
+        else:
+            stem = _snapshot_stem(doc)
+            key = "unsaved:" + str(getattr(doc, "Name", "") or stem)
         os.makedirs(BACKUPS_DIR, exist_ok=True)
-        stem = os.path.splitext(os.path.basename(original))[0]
-        tag = hashlib.sha1(original.encode("utf-8")).hexdigest()[:8]
+        tag = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
         backup = os.path.join(
             BACKUPS_DIR, f"{stem}.{tag}{backups_index.SNAPSHOT_SUFFIX}")
-        doc.saveAs(backup)
-        # saveAs repoints FileName at the snapshot; restore the exact original
-        # so the path can't compound across calls (the #45 accretion).
-        doc.FileName = original
-        # It renames the document too — Label becomes the snapshot's stem, so
-        # the tree would read "part.4e8d53db.ai-backup" and the user's next
-        # ordinary save would write that name into their file.
-        if original_label is not None:
-            doc.Label = original_label
+        if not write_document_copy(doc, backup):
+            return
         # Only now: the snapshot cannot say where it came from (FileName is a
         # transient property, the tag is a one-way hash), so this note is the
         # whole of what makes it restorable (#49). It is still the lesser
         # guarantee -- record it after the document is safely back to itself.
         backups_index.record_snapshot(
-            BACKUPS_DIR, backup, original, label=original_label or "")
+            BACKUPS_DIR, backup, original,
+            label=getattr(doc, "Label", "") or stem)
         cfg = get_config()
         prune_oldest_files(
             BACKUPS_DIR,
@@ -737,23 +829,23 @@ def execute_code(code: str, timeout: int | None = None, sandbox: bool = True,
 
     from .active_document import get_synced_active_document, refresh_gui_for_document
 
-    # Layer 2: Subprocess sandbox (skipped in dangerous mode) — optional copy of saved document so getObject-style code validates safely
+    # Layer 2: Subprocess sandbox (skipped in dangerous mode) — a copy of the
+    # document lets getObject-style code validate against the real contents.
+    # A never-saved document is written out for the copy instead of skipping
+    # the check: it has no on-disk file, but it is still the document the code
+    # is about to touch.
     sandbox_copy_path = None
     if sandbox and not skip_safety:
         pre_doc = get_synced_active_document()
-        fn = getattr(pre_doc, "FileName", "") if pre_doc else ""
-        if fn and os.path.isfile(fn):
-            try:
-                fd, sandbox_copy_path = tempfile.mkstemp(suffix=".FCStd")
-                os.close(fd)
-                shutil.copy2(fn, sandbox_copy_path)
-            except OSError as e:
-                return ExecutionResult(
-                    success=False,
-                    stdout="",
-                    stderr=f"Sandbox: could not copy document for validation: {e}",
-                    code=code,
-                )
+        try:
+            sandbox_copy_path = _sandbox_document_copy(pre_doc)
+        except Exception as e:
+            return ExecutionResult(
+                success=False,
+                stdout="",
+                stderr=f"Sandbox: could not copy document for validation: {e}",
+                code=code,
+            )
         try:
             # The dry-run must get the same budget as the live execution
             # (which arms a SIGALRM for the full `timeout`). Capping it lower
@@ -890,20 +982,16 @@ def validate_code(code: str, timeout: int = 15, skip_safety: bool = False) -> Ex
 
     from .active_document import get_synced_active_document
     pre_doc = get_synced_active_document()
-    fn = getattr(pre_doc, "FileName", "") if pre_doc else ""
     sandbox_copy_path = None
-    if fn and os.path.isfile(fn):
-        try:
-            fd, sandbox_copy_path = tempfile.mkstemp(suffix=".FCStd")
-            os.close(fd)
-            shutil.copy2(fn, sandbox_copy_path)
-        except OSError as e:
-            return ExecutionResult(
-                success=False,
-                stdout="",
-                stderr=f"Sandbox: could not copy document for validation: {e}",
-                code=code,
-            )
+    try:
+        sandbox_copy_path = _sandbox_document_copy(pre_doc)
+    except Exception as e:
+        return ExecutionResult(
+            success=False,
+            stdout="",
+            stderr=f"Sandbox: could not copy document for validation: {e}",
+            code=code,
+        )
     try:
         safe, err = _sandbox_test(code, timeout=timeout, document_path=sandbox_copy_path)
     finally:
