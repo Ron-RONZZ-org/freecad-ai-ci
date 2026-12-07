@@ -105,6 +105,14 @@ class TestPlanButtons:
         # the anchor stays small however large the script is
         assert len(html) < 4000
 
+    def test_the_rendered_ref_is_what_the_parser_accepts(self):
+        # The anchor is rendered as HTML and decoded on click; a mismatch in
+        # format makes the button silently do nothing.
+        from freecad_ai.core.replay import parse_ref
+        html = render_plan_buttons("a = 1", replay_ref=(4, 2))
+        assert 'href="replay:4:2"' in html
+        assert parse_ref("replay:4:2") == (4, 2)
+
     def test_truncated_block_has_no_replay_link(self):
         html = render_plan_buttons("a = 1", allow_execute=False, replay_ref=(0, 0))
         assert "replay:" not in html

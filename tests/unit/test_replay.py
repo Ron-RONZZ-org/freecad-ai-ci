@@ -182,12 +182,15 @@ class TestDescribeSnippets:
 
 class TestParseRef:
     """The Replay link is rendered as HTML and decoded on click; the two must
-    agree or the button silently does nothing."""
+    agree or the button silently does nothing.
 
-    def test_round_trips_the_rendered_anchor(self):
-        from freecad_ai.ui.message_view import render_plan_buttons
-        html = render_plan_buttons("a = 1", replay_ref=(4, 2))
-        assert 'href="replay:4:2"' in html
+    This module stays free of Qt/UI imports so CI (which ignores every test
+    file that touches the UI layer) still runs the replay suite; the rendered
+    side of the round-trip is asserted beside the button in
+    ``test_plan_truncation.py``.
+    """
+
+    def test_parses_a_well_formed_ref(self):
         assert replay.parse_ref("replay:4:2") == (4, 2)
 
     def test_rejects_other_anchors(self):
